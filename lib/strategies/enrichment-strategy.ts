@@ -120,21 +120,11 @@ export class EnrichmentStrategy {
         if (directScrape.data && directScrape.data.markdown) {
           console.log(`[EnrichmentStrategy] Direct scrape successful for ${emailDomain}, content length: ${directScrape.data.markdown.length}`);
           // Add the direct scrape as the first search result
-          const scrapeData = directScrape.data as Record<string, unknown>;
-          const metadata: SearchResult['metadata'] = {};
-          // Only include string values in metadata
-          if (scrapeData) {
-            Object.entries(scrapeData).forEach(([key, value]) => {
-              if (typeof value === 'string' && key !== 'markdown' && key !== 'html') {
-                metadata[key] = value;
-              }
-            });
-          }
-          
+          const metadata = directScrape.data.metadata;
           searchResults.push({
             url: websiteUrl,
-            title: scrapeData?.title as string || `${emailDomain} - Official Website`,
-            description: scrapeData?.description as string || '',
+            title: metadata?.title || `${emailDomain} - Official Website`,
+            description: metadata?.description || '',
             markdown: directScrape.data.markdown,
             metadata
           });

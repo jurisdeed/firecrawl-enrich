@@ -370,7 +370,7 @@ export class AgentOrchestrator {
       try {
         const scraped = await this.firecrawl.scrapeUrl(websiteUrl);
         
-        if (scraped.data && scraped.data.markdown && this.isValidCompanyWebsite({ markdown: scraped.data.markdown, metadata: scraped.data as Record<string, unknown> })) {
+        if (scraped.data && scraped.data.markdown && this.isValidCompanyWebsite({ markdown: scraped.data.markdown, metadata: scraped.data.metadata })) {
           console.log(`[AGENT-DISCOVERY] Website scrape successful, content length: ${scraped.data.markdown?.length || 0}`);
           if (onAgentProgress) {
             onAgentProgress(`Successfully accessed company website (${scraped.data.markdown?.length || 0} chars)`, 'success');
@@ -382,7 +382,7 @@ export class AgentOrchestrator {
             f.name.toLowerCase().includes('company') && f.name.toLowerCase().includes('name')
           );
           if (companyNameField) {
-            const companyName = this.extractCompanyName({ markdown: scraped.data.markdown, metadata: scraped.data as Record<string, unknown>, url: websiteUrl });
+            const companyName = this.extractCompanyName({ markdown: scraped.data.markdown, metadata: scraped.data.metadata, url: websiteUrl });
             if (companyName) {
               console.log(`[AGENT-DISCOVERY] Found company name: ${String(companyName)}`);
               if (onAgentProgress) {
@@ -422,7 +422,7 @@ export class AgentOrchestrator {
             f.description.toLowerCase().includes('description')
           );
           if (descField) {
-            const description = this.extractDescription({ markdown: scraped.data.markdown, metadata: scraped.data as Record<string, unknown> });
+            const description = this.extractDescription({ markdown: scraped.data.markdown, metadata: scraped.data.metadata });
             if (description) {
               if (onAgentProgress) {
                 onAgentProgress(`Extracted company description (${description.length} chars)`, 'success');

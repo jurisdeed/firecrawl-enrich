@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import FirecrawlApp from '@mendable/firecrawl-js';
+import { createFirecrawlClient, searchWeb } from '../../services/firecrawl-client';
 
 export type SearchType = 'discovery' | 'business' | 'news' | 'technical' | 'metrics';
 
@@ -23,7 +23,7 @@ interface ProcessedResult extends SearchResult {
 }
 
 export function createSmartSearchTool(firecrawlApiKey: string, searchType: SearchType, onProgress?: (message: string, type: 'info' | 'success' | 'warning' | 'agent') => void) {
-  const firecrawl = new FirecrawlApp({ apiKey: firecrawlApiKey });
+  const firecrawl = createFirecrawlClient(firecrawlApiKey);
   
   return {
     name: `search_${searchType}`,
@@ -52,7 +52,7 @@ export function createSmartSearchTool(firecrawlApiKey: string, searchType: Searc
             onProgress(`Executing search: ${enhancedQuery.substring(0, 80)}...`, 'info');
           }
           
-          const results = await firecrawl.search(enhancedQuery, {
+          const results = await searchWeb(firecrawl, enhancedQuery, {
             limit: searchType === 'discovery' ? 3 : 5,
             scrapeOptions: {
               formats: ['markdown'],
@@ -61,11 +61,11 @@ export function createSmartSearchTool(firecrawlApiKey: string, searchType: Searc
           });
           
           // Process and rank results
-          if (results && results.data && Array.isArray(results.data)) {
+          if (results.length) {
             if (onProgress) {
-              onProgress(`Processing ${results.data.length} results from search`, 'info');
+              onProgress(`Processing ${results.length} results from search`, 'info');
             }
-            for (const result of results.data) {
+            for (const result of results) {
               if (!result || !result.url) continue;
               
               const relevance = calculateRelevance({
