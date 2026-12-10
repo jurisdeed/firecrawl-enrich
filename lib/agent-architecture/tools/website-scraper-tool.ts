@@ -1,15 +1,14 @@
 import { z } from 'zod';
-import FirecrawlApp from '@mendable/firecrawl-js';
+import { createFirecrawlClient, legacyScrapeDefaults } from '../../services/firecrawl-client';
 
 interface ScrapeResult {
-  success: boolean;
   markdown?: string;
   html?: string;
   metadata?: Record<string, unknown>;
 }
 
 export function createWebsiteScraperTool(firecrawlApiKey: string, onProgress?: (message: string, type: 'info' | 'success' | 'warning' | 'agent') => void) {
-  const firecrawl = new FirecrawlApp({ apiKey: firecrawlApiKey });
+  const firecrawl = createFirecrawlClient(firecrawlApiKey);
   
   return {
     name: 'scrape_website',
@@ -31,15 +30,13 @@ export function createWebsiteScraperTool(firecrawlApiKey: string, onProgress?: (
           onProgress(`Starting to scrape ${url}`, 'info');
         }
         
-        const result = await firecrawl.scrapeUrl(url, {
+        const result = await firecrawl.scrape(url, {
+          ...legacyScrapeDefaults,
+          autoResume: false,
           formats: ['markdown', 'html'],
           onlyMainContent: true,
           waitFor: 2000, // Wait for dynamic content
         });
-        
-        if (!result.success) {
-          throw new Error(`Failed to scrape ${url}`);
-        }
         
         if (onProgress) {
           onProgress(`Successfully scraped ${url} (${result.markdown?.length || 0} chars)`, 'success');

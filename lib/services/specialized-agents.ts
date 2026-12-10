@@ -1,10 +1,12 @@
 import { Agent, tool } from '@openai/agents';
 import { z } from 'zod';
-import FirecrawlApp from '@mendable/firecrawl-js';
+import type Firecrawl from 'firecrawl';
+import type { SearchRequest } from 'firecrawl';
+import { createFirecrawlClient, searchWeb } from './firecrawl-client';
 import type { EnrichmentField } from '../types';
 
 // Specialized search tool that each agent will use
-const createSpecializedSearchTool = (firecrawl: FirecrawlApp) => tool({
+const createSpecializedSearchTool = (firecrawl: Firecrawl) => tool({
   name: 'specialized_search',
   description: 'Search with domain-specific queries',
   parameters: z.object({
@@ -16,13 +18,13 @@ const createSpecializedSearchTool = (firecrawl: FirecrawlApp) => tool({
     
     for (const query of queries) {
       try {
-        const options: { limit: number; scrapeOptions?: { formats: string[] } } = { limit: 3 };
+        const options: Omit<SearchRequest, 'query'> = { limit: 3 };
         if (scrapeContent) {
           options.scrapeOptions = { formats: ['markdown'] };
         }
         
-        const results = await firecrawl.search(query, options);
-        allResults.push(...results.data);
+        const results = await searchWeb(firecrawl, query, options);
+        allResults.push(...results);
       } catch (error) {
         console.error(`Search failed for query "${query}":`, error);
       }
@@ -42,7 +44,7 @@ const createSpecializedSearchTool = (firecrawl: FirecrawlApp) => tool({
 });
 
 // Company Information Agent
-export function createCompanyAgent(firecrawl: FirecrawlApp) {
+export function createCompanyAgent(firecrawl: Firecrawl) {
   return new Agent({
     name: 'Company Research Specialist',
     instructions: `You are an expert at finding company information. You know:
@@ -74,7 +76,7 @@ export function createCompanyAgent(firecrawl: FirecrawlApp) {
 }
 
 // Fundraising Intelligence Agent
-export function createFundraisingAgent(firecrawl: FirecrawlApp) {
+export function createFundraisingAgent(firecrawl: Firecrawl) {
   return new Agent({
     name: 'Fundraising Intelligence Specialist',
     instructions: `You are an expert at finding funding and investment information. You know:
@@ -106,7 +108,7 @@ export function createFundraisingAgent(firecrawl: FirecrawlApp) {
 }
 
 // People & Leadership Agent
-export function createPeopleAgent(firecrawl: FirecrawlApp) {
+export function createPeopleAgent(firecrawl: Firecrawl) {
   return new Agent({
     name: 'Executive & People Research Specialist',
     instructions: `You are an expert at finding information about company leadership and key people. You know:
@@ -146,7 +148,7 @@ export function createPeopleAgent(firecrawl: FirecrawlApp) {
 }
 
 // Product & Technology Agent
-export function createProductAgent(firecrawl: FirecrawlApp) {
+export function createProductAgent(firecrawl: Firecrawl) {
   return new Agent({
     name: 'Product & Technology Research Specialist',
     instructions: `You are an expert at finding product and technology information. You know:
@@ -175,7 +177,7 @@ export function createProductAgent(firecrawl: FirecrawlApp) {
 }
 
 // Contact & Social Media Agent
-export function createContactAgent(firecrawl: FirecrawlApp) {
+export function createContactAgent(firecrawl: Firecrawl) {
   return new Agent({
     name: 'Contact Information Specialist',
     instructions: `You are an expert at finding contact and social media information. You know:
@@ -209,7 +211,7 @@ export function createContactAgent(firecrawl: FirecrawlApp) {
 
 // Master Enrichment Coordinator that uses specialized agents
 export function createEnrichmentCoordinator(
-  firecrawl: FirecrawlApp,
+  firecrawl: Firecrawl,
   fields: EnrichmentField[]
 ) {
   // Determine which specialized agents to use based on requested fields
@@ -304,12 +306,12 @@ function createDynamicOutputSchema(fields: EnrichmentField[]) {
 
 // Service class to use the specialized agents
 export class SpecializedAgentService {
-  private firecrawl: FirecrawlApp;
+  private firecrawl: Firecrawl;
   private apiKey: string;
 
   constructor(apiKey: string, firecrawlApiKey: string) {
     this.apiKey = apiKey;
-    this.firecrawl = new FirecrawlApp({ apiKey: firecrawlApiKey });
+    this.firecrawl = createFirecrawlClient(firecrawlApiKey);
   }
 
   async enrichWithSpecializedAgents(

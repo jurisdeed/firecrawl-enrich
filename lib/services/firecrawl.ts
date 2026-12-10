@@ -1,11 +1,14 @@
-import FirecrawlApp from '@mendable/firecrawl-js';
+import type { Document, ScrapeOptions, SearchRequest } from 'firecrawl';
+import { createFirecrawlClient, legacyScrapeDefaults, searchWeb } from './firecrawl-client';
 import type { SearchResult } from '../types';
 
+const transientStatuses = new Set([429, 502, 503, 504]);
+
 export class FirecrawlService {
-  private app: FirecrawlApp;
+  private app: ReturnType<typeof createFirecrawlClient>;
 
   constructor(apiKey: string) {
-    this.app = new FirecrawlApp({ apiKey });
+    this.app = createFirecrawlClient(apiKey);
   }
 
   async search(
@@ -22,7 +25,7 @@ export class FirecrawlService {
       try {
         const { limit = 5, scrapeContent = true } = options;
 
-        const searchOptions: Record<string, unknown> = { limit };
+        const searchOptions: Omit<SearchRequest, 'query'> = { limit };
         
         if (scrapeContent) {
           searchOptions.scrapeOptions = {
@@ -30,34 +33,20 @@ export class FirecrawlService {
           };
         }
 
-        const result = await this.app.search(query, searchOptions);
-
-        return result.data.map((item) => ({
-          url: item.url || '',
-          title: item.title || '',
-          description: item.description || '',
-          markdown: item.markdown,
-          html: item.html,
-          links: item.links,
-          metadata: item.metadata,
-        }));
+        return await searchWeb(this.app, query, searchOptions);
       } catch (error) {
-        const errorWithStatus = error as { statusCode?: number; message?: string };
-        const isRetryableError = 
-          errorWithStatus?.statusCode === 502 || 
-          errorWithStatus?.statusCode === 503 || 
-          errorWithStatus?.statusCode === 504 ||
-          errorWithStatus?.statusCode === 429;
+        const errorWithStatus = error as { status?: number; message?: string };
+        const isRetryableError = transientStatuses.has(errorWithStatus?.status);
         
         if (isRetryableError && attempt < maxRetries - 1) {
           const delay = baseDelay * Math.pow(2, attempt);
           console.warn(`Firecrawl search failed (attempt ${attempt + 1}/${maxRetries}), retrying in ${delay}ms...`);
-          console.warn('Error:', errorWithStatus?.statusCode || errorWithStatus?.message);
+          console.warn('Error:', errorWithStatus?.status || errorWithStatus?.message);
           await new Promise(resolve => setTimeout(resolve, delay));
           continue;
         }
         
-        console.error('Firecrawl search error:', error);
+        console.error('Firecrawl search error:', errorWithStatus.status ?? errorWithStatus.message);
         console.error('Query:', query);
         
         // Return empty results instead of throwing
@@ -98,57 +87,51 @@ export class FirecrawlService {
     return allResults;
   }
 
-  async scrapeUrl(url: string): Promise<{ data?: { markdown?: string; html?: string }; error?: string }> {
+  async scrapeUrl(url: string): Promise<{ data: Document }> {
     const maxRetries = 3;
     const baseDelay = 1000;
     
     // Ensure URL has protocol
     const fullUrl = url.startsWith('http') ? url : `https://${url}`;
     
+    const options: ScrapeOptions & { autoResume: boolean } = {
+      ...legacyScrapeDefaults, formats: ['markdown', 'html'], autoResume: false,
+    };
+
     for (let attempt = 0; attempt < maxRetries; attempt++) {
       try {
         // First try with normal TLS verification
-        const result = await this.app.scrapeUrl(fullUrl, {
-          formats: ['markdown', 'html'],
-          timeout: 30000, // 30 second timeout
-        });
-        
-        return result;
+        const result = await this.app.scrape(fullUrl, options);
+        return { data: result };
       } catch (error) {
         // Check if it's an SSL error
-        const errorWithMessage = error as { message?: string; statusCode?: number };
+        let errorWithMessage = error as { message?: string; status?: number; code?: string };
         const isSSLError = errorWithMessage?.message?.includes('SSL error') || 
                           errorWithMessage?.message?.includes('certificate') ||
-                          errorWithMessage?.statusCode === 500 && errorWithMessage?.message?.includes('SSL');
+                          errorWithMessage?.status === 500 && errorWithMessage?.message?.includes('SSL');
         
         // If SSL error, retry with skipTlsVerification
         if (isSSLError && attempt === 0) {
           try {
             console.warn(`SSL error for ${fullUrl}, retrying with skipTlsVerification...`);
-            const result = await this.app.scrapeUrl(fullUrl, {
-              formats: ['markdown', 'html'],
-              skipTlsVerification: true,
-              timeout: 30000,
-            });
-            return result;
+            const result = await this.app.scrape(fullUrl, { ...options, skipTlsVerification: true });
+            return { data: result };
           } catch (retryError) {
             // Continue to normal retry logic
             error = retryError;
+            errorWithMessage = retryError as typeof errorWithMessage;
           }
         }
         
-        const isRetryableError = 
-          errorWithMessage?.statusCode === 502 || 
-          errorWithMessage?.statusCode === 503 || 
-          errorWithMessage?.statusCode === 504 ||
-          errorWithMessage?.statusCode === 429 ||
+        const isRetryableError = transientStatuses.has(errorWithMessage?.status) ||
+          ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'ERR_NETWORK'].includes(errorWithMessage?.code) ||
           errorWithMessage?.message?.includes('network error') ||
           errorWithMessage?.message?.includes('server is unreachable');
         
         if (isRetryableError && attempt < maxRetries - 1) {
           const delay = baseDelay * Math.pow(2, attempt);
           console.warn(`Firecrawl scrape failed for ${fullUrl} (attempt ${attempt + 1}/${maxRetries}), retrying in ${delay}ms...`);
-          console.warn('Error:', errorWithMessage?.statusCode || errorWithMessage?.message);
+          console.warn('Error:', errorWithMessage?.status || errorWithMessage?.message);
           await new Promise(resolve => setTimeout(resolve, delay));
           continue;
         }

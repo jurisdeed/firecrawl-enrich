@@ -1,18 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import FirecrawlApp from '@mendable/firecrawl-js';
+import type { BatchScrapeOptions } from 'firecrawl';
+import { createFirecrawlClient } from '@/lib/services/firecrawl-client';
+import { legacyDocument, scrapeOptions } from './options';
 import { isRateLimited } from '@/lib/rate-limit';
 
-interface ScrapeRequestBody {
+type ScrapeRequestBody = Parameters<typeof scrapeOptions>[0] & Pick<BatchScrapeOptions, 'webhook' | 'ignoreInvalidURLs' | 'maxConcurrency' | 'appendToId' | 'zeroDataRetention'> & {
   url?: string;
   urls?: string[];
-  [key: string]: unknown;
-}
-
-interface ScrapeResult {
-  success: boolean;
-  data?: Record<string, unknown>;
-  error?: string;
-}
+};
 
 interface ApiError extends Error {
   status?: number;
@@ -50,26 +45,32 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const app = new FirecrawlApp({ apiKey });
+    const app = createFirecrawlClient(apiKey);
     const body = await request.json() as ScrapeRequestBody;
-    const { url, urls, ...params } = body;
+    const { url, urls, webhook, ignoreInvalidURLs, maxConcurrency, appendToId, zeroDataRetention, ...params } = body;
 
-    let result: ScrapeResult;
-
-    if (url && typeof url === 'string') {
-      result = await app.scrapeUrl(url, params) as ScrapeResult;
-    } else if (urls && Array.isArray(urls)) {
-      result = await app.batchScrapeUrls(urls, params) as ScrapeResult;
-    } else {
-      return NextResponse.json({ success: false, error: 'Invalid request format. Please check your input and try again.' }, { status: 400 });
+    if (typeof url === 'string' && url) {
+      const document = await app.scrape(url, { ...scrapeOptions(params), autoResume: false });
+      return NextResponse.json({ success: true, ...legacyDocument(document, params) });
     }
-    
-    return NextResponse.json(result);
-
+    if (Array.isArray(urls) && urls.length) {
+      const { id } = await app.startBatchScrape(urls, {
+        options: scrapeOptions(params), webhook, ignoreInvalidURLs, maxConcurrency, appendToId, zeroDataRetention,
+      });
+      // A status-read error must reach the caller without submitting the batch a second time.
+      let job = await app.getBatchScrapeStatus(id);
+      while (job.status === 'scraping') {
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        job = await app.getBatchScrapeStatus(id);
+      }
+      if (job.status !== 'completed') throw new Error('Batch scrape did not complete');
+      return NextResponse.json({ success: true, ...job, data: job.data.map(doc => legacyDocument(doc, params)) });
+    }
+    return NextResponse.json({ success: false, error: 'Invalid request format. Please check your input and try again.' }, { status: 400 });
   } catch (error: unknown) {
-    console.error('Error in /api/scrape endpoint (SDK):', error);
     const err = error as ApiError;
-    const errorStatus = typeof err.status === 'number' ? err.status : 500;
+    const errorStatus = Number.isInteger(err.status) && err.status >= 400 && err.status <= 599 ? err.status : 500;
+    console.error('Error in /api/scrape endpoint (SDK):', errorStatus);
     return NextResponse.json({ success: false, error: 'An error occurred while processing your request. Please try again later.' }, { status: errorStatus });
   }
 } 

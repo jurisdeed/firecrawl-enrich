@@ -1,3 +1,5 @@
+import type { DocumentMetadata } from 'firecrawl';
+
 export interface CSVRow {
   [key: string]: string;
 }
@@ -26,17 +28,7 @@ export interface SearchResult {
   markdown?: string;
   html?: string;
   links?: string[];
-  metadata?: {
-    title?: string;
-    description?: string;
-    keywords?: string;
-    ogTitle?: string;
-    ogDescription?: string;
-    ogImage?: string;
-    author?: string;
-    publishedDate?: string;
-    [key: string]: string | undefined;
-  };
+  metadata?: DocumentMetadata;
 }
 
 export interface EnrichmentResult {
